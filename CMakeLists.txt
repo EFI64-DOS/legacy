@@ -52,7 +52,7 @@ if(BUILD_BUNDLED_APPS)
     set(demo "${EFI64DOS_WORKSPACE}/tinycc/examples/DEMO.C")
     list(APPEND boot_apps --app "${demo}")
     list(APPEND boot_app_targets "${demo}")
-    foreach(app HELLO SKETCH CURSES DOOM QUAKE)
+    foreach(app HELLO SKETCH CURSES DOOM QUAKE NANO)
         list(APPEND boot_apps --app "$<TARGET_FILE:${app}.EXE>")
         list(APPEND boot_app_targets ${app}.EXE)
     endforeach()
@@ -68,6 +68,14 @@ add_custom_command(OUTPUT efsctl
     VERBATIM)
 
 function(add_boot_image target output)
+    if(target STREQUAL "installer-iso")
+        set(INSTALLER_MANIFEST "${EFI64DOS_WORKSPACE}/installer/NETWORK.LST")
+        set(demo "${EFI64DOS_WORKSPACE}/tinycc/examples/DEMO.C")
+        set(header "${EFI64DOS_WORKSPACE}/curses/upstream/curses.h")
+        set(boot_apps --app "${out}/classpath.jar" --app "${out}/TCC.EXE" --app "${demo}"
+            --app "${header}" --app "$<TARGET_FILE:pdcurses>")
+        set(boot_app_targets tcc-guest "${out}/TCC.EXE" "${demo}" "${header}" pdcurses)
+    endif()
     add_custom_command(OUTPUT "${out}/${output}"
         COMMAND python3 "${tools}/make_boot_disk.py" fatboot.bin "$<TARGET_FILE:BOOTX64.EFI>"
                 "$<TARGET_FILE:KERNEL.EXE>" "${boot}/blcfg.plist" "${out}/${output}"
@@ -80,3 +88,6 @@ function(add_boot_image target output)
 endfunction()
 add_boot_image(bootdisk efi64dos.img)
 add_boot_image(bootiso efi64dos.iso --iso)
+
+# The only release medium. Local bootdisk and bootiso remain developer targets.
+add_boot_image(installer-iso EFI64DOS-Installer.iso --iso)
