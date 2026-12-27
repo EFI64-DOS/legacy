@@ -2,6 +2,8 @@
 
 Builds BIOS and Multiboot loaders and packages the EFI64-DOS boot media. The `bootdisk`, `bootiso` and `legacy` targets produce `efi64dos.img`, `efi64dos.iso` and `efi64dos-bios.img`. The image builders live in the [QEMU tools repository](https://github.com/EFI64-DOS/qemu).
 
+The BIOS menu loader reads `blcfg.plist` from FAT, then resolves the selected kernel path on the primary EFS partition (MBR type `0xEA`). For CD and volume-relative boot, the FAT boot record carries an EFS1 locator at byte 446 with the relative 512-byte sector offset and 4096-byte block count. The standalone Multiboot and raw `legacy` targets still embed the kernel directly.
+
 ## Workspace build
 
 This repository is part of the [EFI64-DOS organization](https://github.com/EFI64-DOS). Follow the [workspace clone instructions](https://github.com/EFI64-DOS/system#clone-the-workspace) and [build prerequisites](https://github.com/EFI64-DOS/system#build). Keep `legacy/` alongside `system/` and run the following commands from their parent directory.

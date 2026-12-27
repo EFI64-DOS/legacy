@@ -1,6 +1,7 @@
 // Real-mode FAT reader for the BIOS boot disk or a USB volume mapped as a disk.
 #include <stdint.h>
 #include "blcfg.h"
+#include "efs_boot.h"
 
 extern void sectors(uint32_t lba, unsigned count);
 extern void copy_high(uint32_t destination, unsigned bytes);
@@ -8,6 +9,7 @@ extern void print(const char *message);
 #define BUF ((uint8_t *)0x1000)
 #define CONFIG ((char *)0x3000)
 
+static uint32_t efsStart, efsBlocks;
 static uint32_t fat, root, rootSize, data, clusterCount, spc, rootCluster;
 static unsigned wide;
 typedef struct { uint32_t cluster, size, dir; } File;
@@ -73,6 +75,23 @@ static int mount(uint32_t stageLba) {
     sectors(base, 1);
     if (word(BUF+510) != 0xaa55)
         return mountError("Missing boot signature", base);
+
+    // The MBR names the EFS partition. Optical and partition-relative
+    // views carry an equivalent relative locator in the FAT boot record.
+    if (bootTag("EFI64VB1") && dword(BUF+446)==EFS_MAGIC) {
+        efsStart = base + dword(BUF+450);
+        efsBlocks = dword(BUF+454);
+        if (efsStart < base) return 0;
+    } else {
+        for (unsigned i=446; i<510; i+=16) {
+            if (BUF[i+4]!=0xea || (dword(BUF+i+12)&7)) continue;
+            efsStart=dword(BUF+i+8);
+            efsBlocks=dword(BUF+i+12)>>3;
+            break;
+        }
+    }
+    if (!efsStart || !efsBlocks || efsBlocks>(UINT32_MAX-efsStart)/8)
+        return mountError("Missing EFS partition",base);
 
     // A partition-relative BIOS view also has a FAT BPB at LBA 0.
     // Check the BPB as well as our tag in case firmware replaced the tag.
@@ -176,28 +195,31 @@ static int find(uint32_t dir, const char *name, unsigned n, File *out) {
     return -1;
 }
 
-static int load(File *f, int config) {
-    uint32_t c=f->cluster, left=f->size, pos=0;
-    if (f->dir || !left || left>(config ? CONFIG_LIMIT : KERNEL_LIMIT)) return 0;
-    while (left) {
+static int loadConfig(File *f) {
+    uint32_t c=f->cluster, pos=0;
+    if (f->dir || !f->size || f->size>CONFIG_LIMIT) return 0;
+    while (pos<f->size) {
         if (!valid(c)) return 0;
-        for (unsigned s=0; s<spc && left;) {
-            unsigned count=(left+511)/512;
-            if (count>spc-s) count=spc-s;
-            if (count>16) count=16;
-            sectors(first(c)+s,count);
-            unsigned bytes=count*512;
-            if (bytes>left) bytes=left;
-            if (!config && !pos && (left<112 || word(BUF)!=0x5a4d)) return 0;
-            if (config) {
-                for (unsigned i=0; i<bytes; i++) CONFIG[pos+i]=BUF[i];
-            } else copy_high(0x101000+pos,bytes);
-            pos+=bytes;
-            left-=bytes;
-            s+=count;
+        for (unsigned s=0; s<spc && pos<f->size; ++s) {
+            sectors(first(c)+s,1);
+            for (unsigned i=0; i<512 && pos<f->size; ++i) CONFIG[pos++]=BUF[i];
         }
-        if (left) c=next(c);
+        if (pos<f->size) c=next(c);
     }
+    return 1;
+}
+
+static int readEfs(void *ctx, uint32_t block) {
+    (void)ctx;
+    if (block>=efsBlocks) return 0;
+    sectors(efsStart+block*8,8);
+    return 1;
+}
+
+static int emitKernel(void *ctx, uint32_t pos, uint32_t bytes, uint32_t size) {
+    (void)ctx;
+    (void)size;
+    copy_high(0x101000+pos,bytes);
     return 1;
 }
 
@@ -219,7 +241,7 @@ unsigned load_kernel(BootCommands *startup, uint32_t stageLba) {
     if (!mount(stageLba)) return 0;
     int found=find(rootCluster,"blcfg.plist",11,&f);
     if (found) {
-        if (found<0 || !load(&f,1)) goto invalid;
+        if (found<0 || !loadConfig(&f)) goto invalid;
         CONFIG[f.size]=0;
         if (!parseConfig(CONFIG,f.size,&menu)) goto invalid;
         path=selectKernel(&menu,startup);
@@ -227,20 +249,14 @@ unsigned load_kernel(BootCommands *startup, uint32_t stageLba) {
     print("Loading ");
     print(path);
     print("\r\n");
-    uint32_t dir=rootCluster;
-    const char *p=path+1;
-    for (;;) {
-        const char *name=p;
-        while (*p && *p!='/') ++p;
-        if (find(dir,name,p-name,&f)!=1) break;
-        if (!*p) {
-            if (load(&f,0)) return f.size;
-            break;
-        }
-        if (!f.dir || !valid(f.cluster)) break;
-        dir=f.cluster;
-        ++p;
-    }
+    EfsBoot reader;
+    reader.buf=BUF;
+    reader.blocks=efsBlocks;
+    reader.context=0;
+    reader.read=readEfs;
+    reader.emit=emitKernel;
+    unsigned size=bootEfsKernel(&reader,path,KERNEL_LIMIT);
+    if (size) { startup->volumeId=reader.volume_id; return size; }
     print("Cannot load kernel");
     return 0;
 invalid:

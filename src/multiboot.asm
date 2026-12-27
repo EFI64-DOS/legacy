@@ -235,7 +235,7 @@ kernel_size: dq 0
     dq HEAP, LIMIT-HEAP
     dd 0
 startup: dd 0
-    times 4*128 db 0           ; BootCommands, shared/include/boot_commands.h
+    times 4*128+4 db 0           ; BootCommands, shared/include/boot_commands.h
 times 4096-($-$$) db 0
 payload:
 %ifndef CONFIG_BOOT

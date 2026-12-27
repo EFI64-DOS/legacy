@@ -25,10 +25,11 @@ add_custom_command(OUTPUT fatboot.bin
             "${source}/bios.asm" -o fatbios.o
     COMMAND "${CMAKE_C_COMPILER}" --target=i386-none-elf -m16 -Oz
             -ffreestanding -fno-stack-protector -fno-pic -mno-sse
-            "-I${shared}" -c "${source}/fatboot.c" -o fatboot.o
+            "-I${shared}" "-I${EFI64DOS_WORKSPACE}/efs/include" -c "${source}/fatboot.c" -o fatboot.o
     COMMAND ld.lld -m elf_i386 -T "${source}/boot.ld" fatbios.o fatboot.o -o fatboot.bin
     BYPRODUCTS handoff.bin fatbios.o fatboot.o
-    DEPENDS "${source}/multiboot.asm" "${headers}/layout.inc" "${source}/bios.asm"
+    DEPENDS "${EFI64DOS_WORKSPACE}/efs/include/efs_boot.h" "${EFI64DOS_WORKSPACE}/efs/include/efs.h"
+            "${source}/multiboot.asm" "${headers}/layout.inc" "${source}/bios.asm"
             "${source}/boot.ld" "${source}/fatboot.c" "${shared}/blcfg.h" "${shared}/boot_commands.h"
     VERBATIM)
 
@@ -39,19 +40,41 @@ set(AUTOEXEC_FILE "${boot}/AUTOEXEC.BAT" CACHE FILEPATH "Startup script for the 
 if(AUTOEXEC_FILE)
     set(autoexec_args --autoexec "${AUTOEXEC_FILE}")
 endif()
+set(boot_apps --app "${out}/classpath.jar")
+foreach(extra IN LISTS INSTALLER_EXTRA_FILES)
+    get_filename_component(input "${extra}" ABSOLUTE BASE_DIR "${EFI64DOS_WORKSPACE}")
+    list(APPEND boot_apps --app "${input}")
+    list(APPEND boot_app_targets "${input}")
+endforeach()
 if(BUILD_BUNDLED_APPS)
-    set(boot_apps --hello "$<TARGET_FILE:HELLO.EXE>" --sketch "$<TARGET_FILE:SKETCH.EXE>")
-    set(boot_app_targets HELLO.EXE SKETCH.EXE)
+    list(APPEND boot_apps --app "${out}/TCC.EXE")
+    list(APPEND boot_app_targets tcc-guest "${out}/TCC.EXE")
+    set(demo "${EFI64DOS_WORKSPACE}/tinycc/examples/DEMO.C")
+    list(APPEND boot_apps --app "${demo}")
+    list(APPEND boot_app_targets "${demo}")
+    foreach(app HELLO SKETCH CURSES DOOM QUAKE)
+        list(APPEND boot_apps --app "$<TARGET_FILE:${app}.EXE>")
+        list(APPEND boot_app_targets ${app}.EXE)
+    endforeach()
 endif()
+
+# The image builder runs on the host even in the freestanding cross build.
+find_program(EFS_HOST_CC NAMES cc clang REQUIRED NO_CMAKE_FIND_ROOT_PATH)
+set(efs "${EFI64DOS_WORKSPACE}/efs")
+add_custom_command(OUTPUT efsctl
+    COMMAND "${EFS_HOST_CC}" -std=c11 -O2 "-I${efs}/include"
+            "${efs}/src/efs.c" "${efs}/tools/efsctl.c" -o efsctl
+    DEPENDS "${efs}/src/efs.c" "${efs}/include/efs.h" "${efs}/tools/efsctl.c"
+    VERBATIM)
 
 function(add_boot_image target output)
     add_custom_command(OUTPUT "${out}/${output}"
         COMMAND python3 "${tools}/make_boot_disk.py" fatboot.bin "$<TARGET_FILE:BOOTX64.EFI>"
                 "$<TARGET_FILE:KERNEL.EXE>" "${boot}/blcfg.plist" "${out}/${output}"
-                ${boot_apps} ${autoexec_args} ${ARGN}
-        DEPENDS fatboot.bin BOOTX64.EFI KERNEL.EXE ${boot_app_targets}
+                --efsctl "${CMAKE_CURRENT_BINARY_DIR}/efsctl" --manifest "${INSTALLER_MANIFEST}" ${boot_apps} ${autoexec_args} ${ARGN}
+        DEPENDS efsctl fatboot.bin BOOTX64.EFI KERNEL.EXE "${out}/classpath.jar" ${boot_app_targets}
                 "${tools}/make_boot_disk.py" "${tools}/make_boot_iso.py"
-                "${boot}/blcfg.plist" ${AUTOEXEC_FILE}
+                "${boot}/blcfg.plist" "${INSTALLER_MANIFEST}" ${AUTOEXEC_FILE}
         VERBATIM)
     add_custom_target(${target} DEPENDS "${out}/${output}")
 endfunction()
