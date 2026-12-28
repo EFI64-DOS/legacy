@@ -79,8 +79,8 @@ function(add_boot_image target output)
     add_custom_command(OUTPUT "${out}/${output}"
         COMMAND python3 "${tools}/make_boot_disk.py" fatboot.bin "$<TARGET_FILE:BOOTX64.EFI>"
                 "$<TARGET_FILE:KERNEL.EXE>" "${boot}/blcfg.plist" "${out}/${output}"
-                --efsctl "${CMAKE_CURRENT_BINARY_DIR}/efsctl" --manifest "${INSTALLER_MANIFEST}" ${boot_apps} ${autoexec_args} ${ARGN}
-        DEPENDS efsctl fatboot.bin BOOTX64.EFI KERNEL.EXE "${out}/classpath.jar" ${boot_app_targets}
+                --shell "$<TARGET_FILE:sh.exe>" --setup "$<TARGET_FILE:SETUP.EXE>" --efsctl "${CMAKE_CURRENT_BINARY_DIR}/efsctl" --manifest "${INSTALLER_MANIFEST}" ${boot_apps} ${autoexec_args} ${ARGN}
+        DEPENDS "${EFI64DOS_WORKSPACE}/busybox/include/applets.def" efsctl sh.exe SETUP.EXE fatboot.bin BOOTX64.EFI KERNEL.EXE "${out}/classpath.jar" ${boot_app_targets}
                 "${tools}/make_boot_disk.py" "${tools}/make_boot_iso.py"
                 "${boot}/blcfg.plist" "${INSTALLER_MANIFEST}" ${AUTOEXEC_FILE}
         VERBATIM)
