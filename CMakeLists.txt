@@ -72,6 +72,14 @@ file(GENERATE OUTPUT "${out}/SDK-LICENSE.txt"
      CONTENT "EFI64-DOS SDK contributions\n\n${sdk_text}\nUpstream musl notices\n\n${libc_text}")
 
 function(add_boot_image target output)
+    if(target STREQUAL "gcc-bootdisk")
+        list(APPEND boot_apps --app "$<TARGET_FILE:GCC.EXE>" --app "${out}/CC1.EXE")
+        list(APPEND boot_app_targets gcc-guest GCC.EXE "${out}/CC1.EXE")
+        if(NOT BUILD_BUNDLED_APPS)
+            list(APPEND boot_apps --app "${out}/TCC.EXE" --app "${EFI64DOS_WORKSPACE}/tinycc/examples/DEMO.C")
+            list(APPEND boot_app_targets tcc-guest "${out}/TCC.EXE" "${EFI64DOS_WORKSPACE}/tinycc/examples/DEMO.C")
+        endif()
+    endif()
     if(target STREQUAL "installer-iso")
         set(INSTALLER_MANIFEST "${SETUP_PROFILE}")
         set(demo "${EFI64DOS_WORKSPACE}/tinycc/examples/DEMO.C")
@@ -80,6 +88,12 @@ function(add_boot_image target output)
     endif()
     list(APPEND boot_apps --app "${out}/ca-certificates.crt")
     list(APPEND boot_app_targets tls-roots "${out}/ca-certificates.crt")
+    file(STRINGS "${EFI64DOS_WORKSPACE}/gnu/coreutils/commands.txt" commands)
+    file(STRINGS "${EFI64DOS_WORKSPACE}/system/utils/tools/commands.txt" extra_commands)
+    foreach(command IN LISTS commands extra_commands)
+        list(APPEND boot_apps --app "$<TARGET_FILE:gnu_${command}>")
+        list(APPEND boot_app_targets gnu_${command})
+    endforeach()
     set(sdk_files "${out}/SDK-LICENSE.txt"
         "${EFI64DOS_WORKSPACE}/curses/upstream/curses.h" "${shared}/edos.h"
         "$<TARGET_FILE:pdcurses>" "$<TARGET_FILE:efi64dos_musl>")
@@ -95,8 +109,8 @@ function(add_boot_image target output)
         list(APPEND boot_apps --app "${icon_pack}")
         list(APPEND boot_app_targets gui-icons "${icon_pack}")
     endif()
-    list(APPEND boot_apps --app "${out}/OPENSSL.EXE" --app "${out}/libcrypto.so" --app "${out}/libssl.so")
-    list(APPEND boot_app_targets OPENSSL.EXE "${out}/OPENSSL.EXE" "${out}/libcrypto.so" "${out}/libssl.so")
+    list(APPEND boot_apps --app "${out}/OPENSSL.EXE" --app "${out}/libcrypto.dynll" --app "${out}/libssl.dynll")
+    list(APPEND boot_app_targets OPENSSL.EXE "${out}/OPENSSL.EXE" "${out}/libcrypto.dynll" "${out}/libssl.dynll")
     foreach(tool MBEDTLS RUNIT RUNSVDIR JAVA DMESG LOGIN PASSWD SU CHPASSWD USERADD CHAGE GUI EXPLORER NOTES TASKMGR)
         list(APPEND boot_apps --app "$<TARGET_FILE:${tool}.EXE>")
         list(APPEND boot_app_targets ${tool}.EXE)
@@ -104,14 +118,17 @@ function(add_boot_image target output)
     add_custom_command(OUTPUT "${out}/${output}"
         COMMAND python3 "${tools}/make_boot_disk.py" fatboot.bin "$<TARGET_FILE:BOOTX64.EFI>"
                 "$<TARGET_FILE:KERNEL.EXE>" "${boot}/blcfg.plist" "${out}/${output}"
-                --shell "$<TARGET_FILE:sh.exe>" --setup "$<TARGET_FILE:SETUP.EXE>" --efsctl "${CMAKE_CURRENT_BINARY_DIR}/efsctl" --manifest "${INSTALLER_MANIFEST}" ${boot_apps} --init-tree "${init}" ${ARGN}
-        DEPENDS "${EFI64DOS_WORKSPACE}/busybox/include/applets.def" efsctl sh.exe SETUP.EXE fatboot.bin BOOTX64.EFI KERNEL.EXE gnu-classpath "${out}/classpath.jar" ${boot_app_targets}
+                --shell "$<TARGET_FILE:gnu_bash>" --setup "$<TARGET_FILE:SETUP.EXE>" --efsctl "${CMAKE_CURRENT_BINARY_DIR}/efsctl" --manifest "${INSTALLER_MANIFEST}" ${boot_apps} --init-tree "${init}" ${ARGN}
+        DEPENDS "${EFI64DOS_WORKSPACE}/system/utils/tools/commands.txt" "${EFI64DOS_WORKSPACE}/gnu/coreutils/commands.txt" efsctl gnu_bash SETUP.EXE fatboot.bin BOOTX64.EFI KERNEL.EXE gnu-classpath "${out}/classpath.jar" ${boot_app_targets}
                 "${tools}/make_boot_disk.py" "${tools}/make_boot_iso.py"
                 "${boot}/blcfg.plist" "${INSTALLER_MANIFEST}" "${init}/include/files.inc" ${init_files}
         VERBATIM)
     add_custom_target(${target} DEPENDS "${out}/${output}")
 endfunction()
 add_boot_image(bootdisk efi64dos.img)
+if(TARGET gcc-guest)
+    add_boot_image(gcc-bootdisk efi64dos-gcc.img)
+endif()
 add_boot_image(bootiso efi64dos.iso --iso)
 
 # The only release medium. Local bootdisk and bootiso remain developer targets.
