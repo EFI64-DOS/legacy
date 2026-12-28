@@ -69,7 +69,7 @@ add_custom_command(OUTPUT efsctl
 
 function(add_boot_image target output)
     if(target STREQUAL "installer-iso")
-        set(INSTALLER_MANIFEST "${EFI64DOS_WORKSPACE}/installer/NETWORK.LST")
+        set(INSTALLER_MANIFEST "${SETUP_PROFILE}")
         set(demo "${EFI64DOS_WORKSPACE}/tinycc/examples/DEMO.C")
         set(header "${EFI64DOS_WORKSPACE}/curses/upstream/curses.h")
         set(boot_apps --app "${out}/classpath.jar" --app "${out}/TCC.EXE" --app "${demo}"
