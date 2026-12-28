@@ -76,6 +76,10 @@ function(add_boot_image target output)
             --app "${header}" --app "$<TARGET_FILE:pdcurses>")
         set(boot_app_targets tcc-guest "${out}/TCC.EXE" "${demo}" "${header}" pdcurses)
     endif()
+    foreach(tool DMESG LOGIN PASSWD SU)
+        list(APPEND boot_apps --app "$<TARGET_FILE:${tool}.EXE>")
+        list(APPEND boot_app_targets ${tool}.EXE)
+    endforeach()
     add_custom_command(OUTPUT "${out}/${output}"
         COMMAND python3 "${tools}/make_boot_disk.py" fatboot.bin "$<TARGET_FILE:BOOTX64.EFI>"
                 "$<TARGET_FILE:KERNEL.EXE>" "${boot}/blcfg.plist" "${out}/${output}"
