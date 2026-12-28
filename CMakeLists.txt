@@ -33,13 +33,8 @@ add_custom_command(OUTPUT fatboot.bin
             "${source}/boot.ld" "${source}/fatboot.c" "${shared}/blcfg.h" "${shared}/boot_commands.h"
     VERBATIM)
 
-if(AUTOEXEC_FILE STREQUAL "${EFI64DOS_WORKSPACE}/src/boot/AUTOEXEC.BAT")
-    unset(AUTOEXEC_FILE CACHE)
-endif()
-set(AUTOEXEC_FILE "${boot}/AUTOEXEC.BAT" CACHE FILEPATH "Startup script for the disk and CD (empty to omit)")
-if(AUTOEXEC_FILE)
-    set(autoexec_args --autoexec "${AUTOEXEC_FILE}")
-endif()
+set(init "${EFI64DOS_WORKSPACE}/runit")
+file(GLOB_RECURSE init_files CONFIGURE_DEPENDS "${init}/etc/*")
 set(boot_apps --app "${out}/classpath.jar")
 foreach(extra IN LISTS INSTALLER_EXTRA_FILES)
     get_filename_component(input "${extra}" ABSOLUTE BASE_DIR "${EFI64DOS_WORKSPACE}")
@@ -76,17 +71,22 @@ function(add_boot_image target output)
             --app "${header}" --app "$<TARGET_FILE:pdcurses>")
         set(boot_app_targets tcc-guest "${out}/TCC.EXE" "${demo}" "${header}" pdcurses)
     endif()
-    foreach(tool DMESG LOGIN PASSWD SU)
+    if(TARGET gui-icons)
+        get_target_property(icon_pack gui-icons PACK_FILE)
+        list(APPEND boot_apps --app "${icon_pack}")
+        list(APPEND boot_app_targets gui-icons "${icon_pack}")
+    endif()
+    foreach(tool RUNIT RUNSVDIR JAVA DMESG LOGIN PASSWD SU CHPASSWD USERADD CHAGE GUI EXPLORER NOTES TASKMGR)
         list(APPEND boot_apps --app "$<TARGET_FILE:${tool}.EXE>")
         list(APPEND boot_app_targets ${tool}.EXE)
     endforeach()
     add_custom_command(OUTPUT "${out}/${output}"
         COMMAND python3 "${tools}/make_boot_disk.py" fatboot.bin "$<TARGET_FILE:BOOTX64.EFI>"
                 "$<TARGET_FILE:KERNEL.EXE>" "${boot}/blcfg.plist" "${out}/${output}"
-                --shell "$<TARGET_FILE:sh.exe>" --setup "$<TARGET_FILE:SETUP.EXE>" --efsctl "${CMAKE_CURRENT_BINARY_DIR}/efsctl" --manifest "${INSTALLER_MANIFEST}" ${boot_apps} ${autoexec_args} ${ARGN}
-        DEPENDS "${EFI64DOS_WORKSPACE}/busybox/include/applets.def" efsctl sh.exe SETUP.EXE fatboot.bin BOOTX64.EFI KERNEL.EXE "${out}/classpath.jar" ${boot_app_targets}
+                --shell "$<TARGET_FILE:sh.exe>" --setup "$<TARGET_FILE:SETUP.EXE>" --efsctl "${CMAKE_CURRENT_BINARY_DIR}/efsctl" --manifest "${INSTALLER_MANIFEST}" ${boot_apps} --init-tree "${init}" ${ARGN}
+        DEPENDS "${EFI64DOS_WORKSPACE}/busybox/include/applets.def" efsctl sh.exe SETUP.EXE fatboot.bin BOOTX64.EFI KERNEL.EXE gnu-classpath "${out}/classpath.jar" ${boot_app_targets}
                 "${tools}/make_boot_disk.py" "${tools}/make_boot_iso.py"
-                "${boot}/blcfg.plist" "${INSTALLER_MANIFEST}" ${AUTOEXEC_FILE}
+                "${boot}/blcfg.plist" "${INSTALLER_MANIFEST}" "${init}/include/files.inc" ${init_files}
         VERBATIM)
     add_custom_target(${target} DEPENDS "${out}/${output}")
 endfunction()
