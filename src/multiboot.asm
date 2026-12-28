@@ -85,6 +85,10 @@ start:
     ; Stage the embedded PE in the future heap, clear the image including
     ; .bss, then map sections at their link-time RVAs. No relocation needed.
     mov esi, payload
+    cmp dword [media_sectors], 0
+    je .no_media
+    sub dword [heap_size], 0x2000000
+.no_media:
     mov edi, HEAP
     mov ecx, [file_size]
     cmp ecx, 112
@@ -232,10 +236,12 @@ fb: dq 0, 0
     times 6 dq 0
     dq KERNEL
 kernel_size: dq 0
-    dq HEAP, LIMIT-HEAP
+    dq HEAP
+heap_size: dq LIMIT-HEAP
     dd 0
 startup: dd 0
-    times 4*128+4 db 0           ; BootCommands, shared/include/boot_commands.h
+    times 4*128+12 db 0           ; BootCommands, shared/include/boot_commands.h
+media_sectors: dd 0
 times 4096-($-$$) db 0
 payload:
 %ifndef CONFIG_BOOT

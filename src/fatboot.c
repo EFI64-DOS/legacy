@@ -256,7 +256,24 @@ unsigned load_kernel(BootCommands *startup, uint32_t stageLba) {
     reader.read=readEfs;
     reader.emit=emitKernel;
     unsigned size=bootEfsKernel(&reader,path,KERNEL_LIMIT);
-    if (size) { startup->volumeId=reader.volume_id; return size; }
+    if (size) {
+        startup->volumeId=reader.volume_id;
+        // Keep the complete El Torito FAT + EFS view while INT 13h works.
+        // The top 32 MiB of the E820-checked range is excluded from the heap.
+        if (dword((const uint8_t *)0x7c00+436)==0x31444334) {
+            unsigned n=efsStart+efsBlocks*8;
+            if (!n || n>65536) return 0;
+            startup->mediaLow=0x0c000000;
+            for (unsigned i=0;i<n;) {
+                unsigned count=n-i>16 ? 16 : n-i;
+                sectors(i,count);
+                copy_high(startup->mediaLow+512*i,512*count);
+                i+=count;
+            }
+            startup->mediaSectors=n;
+        }
+        return size;
+    }
     print("Cannot load kernel");
     return 0;
 invalid:

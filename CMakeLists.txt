@@ -62,6 +62,15 @@ add_custom_command(OUTPUT efsctl
     DEPENDS "${efs}/src/efs.c" "${efs}/include/efs.h" "${efs}/tools/efsctl.c"
     VERBATIM)
 
+# Carry the SDK and libc notices with the compiler embedded in the guest.
+set(sdk_notice "${EFI64DOS_WORKSPACE}/system/LICENSE.MIT")
+set(libc_notice "${EFI64DOS_WORKSPACE}/musl-libc/COPYRIGHT")
+set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS "${sdk_notice}" "${libc_notice}")
+file(READ "${sdk_notice}" sdk_text)
+file(READ "${libc_notice}" libc_text)
+file(GENERATE OUTPUT "${out}/SDK-LICENSE.txt"
+     CONTENT "EFI64-DOS SDK contributions\n\n${sdk_text}\nUpstream musl notices\n\n${libc_text}")
+
 function(add_boot_image target output)
     if(target STREQUAL "installer-iso")
         set(INSTALLER_MANIFEST "${SETUP_PROFILE}")
@@ -69,9 +78,12 @@ function(add_boot_image target output)
         set(boot_apps --app "${out}/classpath.jar" --app "${out}/TCC.EXE" --app "${demo}")
         set(boot_app_targets tcc-guest "${out}/TCC.EXE" "${demo}")
     endif()
-    set(sdk_files "${EFI64DOS_WORKSPACE}/curses/upstream/curses.h"
+    list(APPEND boot_apps --app "${out}/ca-certificates.crt")
+    list(APPEND boot_app_targets tls-roots "${out}/ca-certificates.crt")
+    set(sdk_files "${out}/SDK-LICENSE.txt"
+        "${EFI64DOS_WORKSPACE}/curses/upstream/curses.h" "${shared}/edos.h"
         "$<TARGET_FILE:pdcurses>" "$<TARGET_FILE:efi64dos_musl>")
-    foreach(header edos_tls.h edos_syscall.h efi64dos.h os_api.h account.h)
+    foreach(header dlfcn.h edos_tls.h edos_syscall.h efi64dos.h os_api.h account.h)
         list(APPEND sdk_files "${CMAKE_BINARY_DIR}/musl-libc/edos/include/${header}")
     endforeach()
     foreach(file IN LISTS sdk_files)
@@ -83,7 +95,9 @@ function(add_boot_image target output)
         list(APPEND boot_apps --app "${icon_pack}")
         list(APPEND boot_app_targets gui-icons "${icon_pack}")
     endif()
-    foreach(tool OPENSSL MBEDTLS RUNIT RUNSVDIR JAVA DMESG LOGIN PASSWD SU CHPASSWD USERADD CHAGE GUI EXPLORER NOTES TASKMGR)
+    list(APPEND boot_apps --app "${out}/OPENSSL.EXE" --app "${out}/libcrypto.so" --app "${out}/libssl.so")
+    list(APPEND boot_app_targets OPENSSL.EXE "${out}/OPENSSL.EXE" "${out}/libcrypto.so" "${out}/libssl.so")
+    foreach(tool MBEDTLS RUNIT RUNSVDIR JAVA DMESG LOGIN PASSWD SU CHPASSWD USERADD CHAGE GUI EXPLORER NOTES TASKMGR)
         list(APPEND boot_apps --app "$<TARGET_FILE:${tool}.EXE>")
         list(APPEND boot_app_targets ${tool}.EXE)
     endforeach()
