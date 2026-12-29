@@ -66,10 +66,13 @@ add_custom_command(OUTPUT efsctl
 set(sdk_notice "${EFI64DOS_WORKSPACE}/system/LICENSE.MIT")
 set(libc_notice "${EFI64DOS_WORKSPACE}/musl-libc/COPYRIGHT")
 set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS "${sdk_notice}" "${libc_notice}")
+set(ncurses_notice "${EFI64DOS_WORKSPACE}/ncurses/upstream/COPYING")
+set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS "${ncurses_notice}")
+file(READ "${ncurses_notice}" ncurses_text)
 file(READ "${sdk_notice}" sdk_text)
 file(READ "${libc_notice}" libc_text)
 file(GENERATE OUTPUT "${out}/SDK-LICENSE.txt"
-     CONTENT "EFI64-DOS SDK contributions\n\n${sdk_text}\nUpstream musl notices\n\n${libc_text}")
+     CONTENT "EFI64-DOS SDK contributions\n\n${sdk_text}\nUpstream musl notices\n\n${libc_text}\nUpstream ncurses notices\n\n${ncurses_text}")
 
 function(add_boot_image target output)
     if(target STREQUAL "gcc-bootdisk")
@@ -106,8 +109,8 @@ function(add_boot_image target output)
         list(APPEND boot_app_targets gnu_${command})
     endforeach()
     set(sdk_files "${out}/SDK-LICENSE.txt"
-        "${EFI64DOS_WORKSPACE}/curses/upstream/curses.h" "${shared}/edos.h"
-        "$<TARGET_FILE:pdcurses>" "$<TARGET_FILE:efi64dos_musl>")
+        "${CMAKE_BINARY_DIR}/ncurses/generated/target/curses.h" "${shared}/edos.h"
+        "$<TARGET_FILE:ncurses>" "$<TARGET_FILE:efi64dos_musl>")
     foreach(header dlfcn.h edos_tls.h edos_syscall.h efi64dos.h os_api.h account.h)
         list(APPEND sdk_files "${CMAKE_BINARY_DIR}/musl-libc/edos/include/${header}")
     endforeach()
