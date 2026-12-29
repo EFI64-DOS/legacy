@@ -245,6 +245,14 @@ unsigned load_kernel(BootCommands *startup, uint32_t stageLba) {
         CONFIG[f.size]=0;
         if (!parseConfig(CONFIG,f.size,&menu)) goto invalid;
         path=selectKernel(&menu,startup);
+        const char *cmd=startup->line[0];
+        if (startup->count==2 && consume(&cmd,"chain-grub") && !*cmd) {
+            extern void biosGrub(void);
+            if (stageLba<=1 || stageLba>UINT32_MAX-47) goto invalid;
+            sectors(stageLba+47,1);
+            if (word(BUF+510)!=0xaa55) goto invalid;
+            biosGrub();
+        }
     }
     print("Loading ");
     print(path);

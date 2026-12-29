@@ -246,6 +246,22 @@ load_image:
     jmp video
 
 ; 32-bit cdecl entry points for clang -m16. DS, ES and SS have base zero.
+; The saved GRUB MBR is in the FAT reserved area. core.img remains
+; at its original LBAs. Fetch DL before overwriting our first stage.
+global biosGrub
+biosGrub:
+    cli
+    xor ax, ax
+    mov es, ax
+    mov dl, [drive]
+    mov si, 0x1000
+    mov di, 0x7c00
+    mov cx, 256
+    cld
+    rep movsw
+    mov esp, 0x7c00
+    sti
+    jmp 0:0x7c00
 biosKey:
     xor eax, eax
     int 0x16
