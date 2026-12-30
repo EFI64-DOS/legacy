@@ -5,6 +5,7 @@ bits 16
 %ifdef CONFIG_BOOT
 section .start progbits alloc exec
 extern load_kernel
+global videoMode
 global sectors, copy_high, print, biosKey, biosClear
 %define STAGE_SECTORS 48
 %else
@@ -189,6 +190,19 @@ memory_error:
     mov si, memory_msg
     jmp fatal
 ram:
+    ; Keep the verified usable extent for the private protected-mode handoff.
+    mov eax,[MBI]
+    add eax,[MBI+8]
+    jc .cap
+    cmp dword [MBI+12],0
+    jne .cap
+    cmp eax,0x80000000
+    jbe .save
+.cap:
+    mov eax,0x80000000
+.save:
+    and eax,0xfffff000
+    mov [ram_top],eax
     ; Check for aliasing before and after enabling A20. Do not touch
     ; port 92h on machines where the BIOS already enabled the line.
     call check_a20
@@ -394,11 +408,12 @@ video:
     int 0x10
     cmp ax, 0x4f
     jne video_error
+.scan:
     lfs si, [VBE+14]
 .mode:
     fs lodsw
     cmp ax, 0xffff
-    je video_error
+    je .fallback
     mov cx, ax
     mov di, MODE
     push fs
@@ -415,7 +430,8 @@ video:
     and al, 0x91
     cmp al, 0x91
     jne .mode
-    cmp dword [MODE+18], (768 << 16) | 1024
+    mov eax, [videoMode]
+    cmp [MODE+18], eax
     jne .mode
     cmp byte [MODE+25], 32
     jne .mode
@@ -426,7 +442,7 @@ video:
     mov ax, 0x4f02
     int 0x10
     cmp ax, 0x4f
-    jne video_error
+    jne .fallback
     cli
     cld
     xor ax, ax
@@ -445,14 +461,22 @@ video:
     mov ax, [MODE+50]
 .pitch:
     mov [MBI+96], ax
-    mov word [MBI+100], 1024
-    mov word [MBI+104], 768
+    mov ax, [MODE+18]
+    mov [MBI+100], ax
+    mov ax, [MODE+20]
+    mov [MBI+104], ax
     mov word [MBI+108], 0x0120
     lgdt [gdtr]
     mov eax, cr0
     or al, 1
     mov cr0, eax
     jmp 32:protected
+.fallback:
+    cmp dword [videoMode], (768 << 16) | 1024
+    je video_error
+    mov dword [videoMode], (768 << 16) | 1024
+    jmp .scan
+videoMode: dd (768 << 16) | 1024
 video_error:
     mov si, video_msg
     jmp fatal
@@ -469,6 +493,7 @@ destination: dd LOAD_BASE
 remaining: dw CHUNKS
 %endif
 
+ram_top: dd LIMIT
 bits 32
 protected:
     mov ax, 16
@@ -476,6 +501,8 @@ protected:
     mov es, ax
     mov ss, ax
     mov esp, 0x7c00
+    mov esi, 0x534f4445
+    mov edx, [ram_top]
     mov eax, MB_BOOT_MAGIC
     mov ebx, MBI
     jmp [LOAD_BASE+28]          ; Multiboot header entry_addr

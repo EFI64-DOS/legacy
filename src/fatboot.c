@@ -2,6 +2,8 @@
 #include <stdint.h>
 #include "blcfg.h"
 #include "efs_boot.h"
+#include "desktop_preferences.h"
+extern uint32_t videoMode;
 
 extern void sectors(uint32_t lba, unsigned count);
 extern void copy_high(uint32_t destination, unsigned bytes);
@@ -266,6 +268,9 @@ unsigned load_kernel(BootCommands *startup, uint32_t stageLba) {
     unsigned size=bootEfsKernel(&reader,path,KERNEL_LIMIT);
     if (size) {
         startup->volumeId=reader.volume_id;
+        unsigned len=bootEfsConfig(&reader,PREF_PATH,PREF_LIMIT);
+        uint32_t mode=prefResolution((const char *)reader.buf,len);
+        if (mode) videoMode=mode;
         // Keep the complete El Torito FAT + EFS view while INT 13h works.
         // The top 32 MiB of the E820-checked range is excluded from the heap.
         if (dword((const uint8_t *)0x7c00+436)==0x31444334) {

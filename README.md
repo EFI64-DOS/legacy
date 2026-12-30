@@ -17,3 +17,11 @@ cmake --build cmake-build-debug --target bootdisk bootiso legacy -j4
 ## License
 
 Original EFI64-DOS contributions use [GPL-2.0-only OR GPL-3.0-or-later](LICENSE).
+
+## Display preferences
+
+The loader reads `resolution=WIDTHxHEIGHT` from `/etc/preferences.conf` on
+the same EFS volume as the kernel. The file is limited to 256 bytes.
+The EFS BIOS loader selects the requested 32-bit linear VBE mode, falling back to 1024×768. The embedded raw and Multiboot targets retain their original video policies.
+Missing or malformed settings select the default. Use GUI Preferences
+to choose a mode for the next boot.

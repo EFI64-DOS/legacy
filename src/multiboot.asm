@@ -35,6 +35,19 @@ start:
     mov fs, ax
     mov gs, ax
     mov esp, 0x101000
+    ; Only the paired BIOS stage supplies an E820-verified top. External
+    ; multiboot loaders reserve just the BSS range in the header.
+    cmp esi, 0x534f4445
+    jne .fixed
+    cmp edx, LIMIT+0x2000000
+    jb .fixed
+    cmp edx, 0x80000000
+    ja .fixed
+    cmp edx,[ebx+88]
+    ja .fixed
+    sub edx,HEAP
+    mov [heap_size],edx
+.fixed:
     mov eax, 0x80000000
     mov ebp, ebx
     cpuid
@@ -84,11 +97,20 @@ start:
 
     ; Stage the embedded PE in the future heap, clear the image including
     ; .bss, then map sections at their link-time RVAs. No relocation needed.
-    mov esi, payload
     cmp dword [media_sectors], 0
     je .no_media
     sub dword [heap_size], 0x2000000
+    mov edi,[heap_size]
+    add edi,HEAP
+    mov esi,[media_sectors-8]
+    cmp esi,edi
+    je .no_media
+    mov [media_sectors-8],edi
+    mov ecx,[media_sectors]
+    shl ecx,7
+    rep movsd
 .no_media:
+    mov esi,payload
     mov edi, HEAP
     mov ecx, [file_size]
     cmp ecx, 112
