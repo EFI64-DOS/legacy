@@ -1,0 +1,3 @@
+config COMPACT_ESP
+    bool "Use a 3 MiB FAT16 boot partition instead of 16 MiB"
+    default y

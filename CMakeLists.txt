@@ -33,7 +33,10 @@ add_custom_command(OUTPUT fatboot.bin
             "${source}/boot.ld" "${source}/fatboot.c" "${shared}/desktop_preferences.h" "${shared}/blcfg.h" "${shared}/boot_commands.h"
     VERBATIM)
 
-set(init "${EFI64DOS_WORKSPACE}/runit")
+set(init "${EFI64DOS_INIT_TREE}")
+if(BUILD_SYSTEMD)
+    set(systemd_tools SYSTEMD SYSTEMCTL NETWORKCTL TIMEDATECTL SYSTEMD-NETWORKD SYSTEMD-TIMEDATED)
+endif()
 file(GLOB_RECURSE init_files CONFIGURE_DEPENDS "${init}/etc/*")
 set(boot_apps --app "${out}/classpath.jar")
 foreach(extra IN LISTS INSTALLER_EXTRA_FILES)
@@ -59,13 +62,15 @@ set(efs "${EFI64DOS_WORKSPACE}/efs")
 add_custom_command(OUTPUT efsctl
     COMMAND "${EFS_HOST_CC}" -std=c11 -O2 "-I${efs}/include"
             "${efs}/src/efs.c" "${efs}/tools/efsctl.c" -o efsctl
-    DEPENDS "${efs}/src/efs.c" "${efs}/include/efs.h" "${efs}/tools/efsctl.c"
+    DEPENDS "${efs}/src/journal.inc" "${efs}/src/efs.c" "${efs}/include/efs.h" "${efs}/tools/efsctl.c"
     VERBATIM)
 
 # Carry the SDK and libc notices with the compiler embedded in the guest.
 set(pkgconf_notice "${EFI64DOS_WORKSPACE}/pkgconf/upstream/COPYING")
 set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS "${pkgconf_notice}")
-file(READ "${pkgconf_notice}" pkgconf_text)
+if(TARGET pkgconf_cmd)
+    file(READ "${pkgconf_notice}" pkgconf_text)
+endif()
 set(sdk_notice "${EFI64DOS_WORKSPACE}/system/LICENSE.MIT")
 set(libc_notice "${EFI64DOS_WORKSPACE}/musl-libc/COPYRIGHT")
 set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS "${sdk_notice}" "${libc_notice}")
@@ -74,11 +79,71 @@ set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS "${ncurses_notice
 file(READ "${ncurses_notice}" ncurses_text)
 file(READ "${sdk_notice}" sdk_text)
 file(READ "${libc_notice}" libc_text)
+if(TARGET vterm)
+    file(READ "${EFI64DOS_WORKSPACE}/libvterm/upstream/LICENSE" vterm_license)
+    string(APPEND sdk_text "\n\nExplorer terminal - libvterm\n\n${vterm_license}")
+endif()
 file(GENERATE OUTPUT "${out}/SDK-LICENSE.txt"
      CONTENT "EFI64-DOS SDK contributions\n\n${sdk_text}\nUpstream musl notices\n\n${libc_text}\nUpstream ncurses notices\n\n${ncurses_text}\nUpstream pkgconf notices\n\n${pkgconf_text}")
 
 set(DEVELOPER_TOOLS_ROOT "" CACHE PATH "Staged guest Git, NASM and Rust commands for tools-bootdisk")
+set(linux_out "${CMAKE_BINARY_DIR}/linux-ports")
+set(linux_loader "${linux_out}/guest/usr/lib/ld-musl-x86_64.so.1")
+add_custom_command(OUTPUT "${linux_loader}"
+    COMMAND ./musl-libc/build-linux.sh "${linux_out}"
+    WORKING_DIRECTORY "${EFI64DOS_WORKSPACE}"
+    DEPENDS "${EFI64DOS_WORKSPACE}/musl-libc/build-linux.sh" VERBATIM)
+add_custom_target(linux-runtime DEPENDS "${linux_loader}")
+if(NOT EFI64DOS_CONFIG OR CONFIG_PROCPS)
+    add_subdirectory("${EFI64DOS_WORKSPACE}/procps" "${CMAKE_BINARY_DIR}/procps")
+endif()
+set(shadow_out "${CMAKE_BINARY_DIR}/shadow/tools")
+file(MAKE_DIRECTORY "${shadow_out}")
+if(CONFIG_SHADOW_TOOLS AND CONFIG_OFFLINE)
+    set(archive shadow-4.18.0.tar.xz)
+    foreach(cache IN ITEMS "${EFI64DOS_SOURCE_CACHE}" "${EFI64DOS_WORKSPACE}/cmake-build-debug/shadow/tools")
+        if(EXISTS "${cache}/${archive}" AND NOT EXISTS "${shadow_out}/${archive}")
+            configure_file("${cache}/${archive}" "${shadow_out}/${archive}" COPYONLY)
+        endif()
+    endforeach()
+    if(NOT EXISTS "${shadow_out}/${archive}")
+        message(FATAL_ERROR "Offline build needs ${EFI64DOS_SOURCE_CACHE}/${archive}")
+    endif()
+endif()
+set(shadow_files "${shadow_out}/bin/SHADOW-LICENSE.txt")
+foreach(tool USERADD USERDEL USERMOD GROUPADD GROUPDEL GROUPMOD CHAGE GPASSWD GRPCK PWCK PWCONV GRPCONV)
+    list(APPEND shadow_files "${shadow_out}/bin/${tool}.EXE")
+endforeach()
+add_custom_command(OUTPUT ${shadow_files}
+    COMMAND "${CMAKE_COMMAND}" -E create_symlink "${linux_out}/linuxmusl" "${shadow_out}/linuxmusl"
+    COMMAND "${CMAKE_COMMAND}" -E env "EDOS_OFFLINE=${CONFIG_OFFLINE}" sh "${EFI64DOS_WORKSPACE}/shadow/build-tools.sh" "${shadow_out}" ${SHADOW_TOOLS_ARGS}
+    DEPENDS "${linux_loader}" "${EFI64DOS_WORKSPACE}/shadow/build-tools.sh" VERBATIM)
+add_custom_target(shadow-tools DEPENDS ${shadow_files})
+if(EFI64DOS_CONFIG)
+    include(SourceImage.cmake)
+    return()
+endif()
 function(add_boot_image target output)
+    if(target STREQUAL "bootdisk" AND TARGET fuse3)
+        get_target_property(fuse_headers fuse3 EDOS_HEADERS)
+        if(TARGET NTFS-3G.EXE)
+            list(APPEND boot_apps --app "$<TARGET_FILE:NTFS-3G.EXE>")
+            list(APPEND boot_app_targets NTFS-3G.EXE "$<TARGET_FILE:NTFS-3G.EXE>")
+        endif()
+        foreach(program FUSEHELLO.EXE FUSELL.EXE FUSEUMOUNT.EXE fuse3)
+            list(APPEND boot_apps --app "$<TARGET_FILE:${program}>")
+            list(APPEND boot_app_targets ${program} "$<TARGET_FILE:${program}>")
+        endforeach()
+        foreach(input IN ITEMS ${fuse_headers} "${EFI64DOS_WORKSPACE}/libfuse/fuse3.pc"
+                "${EFI64DOS_WORKSPACE}/libfuse/upstream/GPL2.txt"
+                "${EFI64DOS_WORKSPACE}/libfuse/upstream/LGPL2.txt")
+            list(APPEND boot_apps --app "${input}")
+            list(APPEND boot_app_targets "${input}")
+        endforeach()
+    endif()
+    if(target STREQUAL "linux-bootdisk")
+        list(APPEND boot_app_targets linux-ports "${linux_out}/ports.stamp")
+    endif()
     if(target STREQUAL "autotools-bootdisk")
         if(NOT BUILD_BUNDLED_APPS)
             list(APPEND boot_apps --app "${out}/TCC.EXE")
@@ -149,7 +214,7 @@ function(add_boot_image target output)
         list(APPEND boot_apps --app "$<TARGET_FILE:gnu_make>")
         list(APPEND boot_app_targets gnu_make "${out}/make.exe")
     endif()
-    foreach(target commands_runtime pax1 gnu_tar gnu_pax gnu_cpio)
+    foreach(target commands_runtime user_zlib pax1 gnu_tar gnu_pax gnu_cpio)
         list(APPEND boot_apps --app "$<TARGET_FILE:${target}>")
         list(APPEND boot_app_targets ${target})
     endforeach()
@@ -164,6 +229,7 @@ function(add_boot_image target output)
     get_target_property(pkgconf_files pkgconf_cmd EDOS_FILES)
     list(APPEND boot_app_targets pkgconf)
     set(sdk_files ${pkgconf_files} "${out}/SDK-LICENSE.txt"
+        "${EFI64DOS_WORKSPACE}/zlib/upstream/zlib.h" "${EFI64DOS_WORKSPACE}/zlib/upstream/zconf.h"
         "${CMAKE_BINARY_DIR}/ncurses/generated/target/curses.h" "${shared}/edos.h"
         "$<TARGET_FILE:ncurses>" "$<TARGET_FILE:efi64dos_musl>")
     foreach(header dlfcn.h edos_tls.h edos_syscall.h efi64dos.h os_api.h account.h)
@@ -180,9 +246,16 @@ function(add_boot_image target output)
     endif()
     list(APPEND boot_apps --app "${out}/OPENSSL.EXE" --app "${out}/libcrypto.dynll" --app "${out}/libssl.dynll")
     list(APPEND boot_app_targets OPENSSL.EXE "${out}/OPENSSL.EXE" "${out}/libcrypto.dynll" "${out}/libssl.dynll")
-    foreach(tool RUNIT RUNSVDIR JAVA INSMOD RMMOD DMESG LOGIN PASSWD SU SUDO CHPASSWD USERADD CHAGE GUI EXPLORER NOTES TASKMGR PREFS)
+    foreach(tool RUNIT RUNSVDIR ${systemd_tools} JAVA INSMOD RMMOD DMESG LOGIN PASSWD SU SUDO CHPASSWD GUI EXPLORER NOTES TASKMGR PREFS)
         list(APPEND boot_apps --app "$<TARGET_FILE:${tool}.EXE>")
         list(APPEND boot_app_targets ${tool}.EXE)
+    endforeach()
+    set(shadow_config "${EFI64DOS_WORKSPACE}/shadow/login.defs")
+    list(APPEND boot_app_targets procps-tools ${procps_files})
+    list(GET procps_files 0 procps_license)
+    foreach(file IN LISTS procps_license shadow_files linux_loader shadow_config)
+        list(APPEND boot_apps --app "${file}")
+        list(APPEND boot_app_targets "${file}")
     endforeach()
     add_custom_command(OUTPUT "${out}/${output}"
         COMMAND python3 "${tools}/make_boot_disk.py" fatboot.bin "$<TARGET_FILE:BOOTX64.EFI>"
@@ -211,3 +284,22 @@ add_boot_image(bootiso efi64dos.iso --iso)
 
 # The only release medium. Local bootdisk and bootiso remain developer targets.
 add_boot_image(installer-iso EFI64DOS-Installer.iso --iso)
+
+# The developer disk adds CPython and st to the shared musl runtime.
+if(TARGET ST.EXE AND EXISTS "${EFI64DOS_WORKSPACE}/cpython/build.sh")
+    set(linux_stage "${linux_out}/guest")
+    add_custom_command(OUTPUT "${linux_out}/ports.stamp"
+
+        COMMAND ./cpython/build.sh "${linux_out}"
+        COMMAND "${CMAKE_COMMAND}" -E copy "$<TARGET_FILE:ST.EXE>" "${linux_stage}/usr/bin/ST.EXE"
+        COMMAND "${CMAKE_COMMAND}" -E copy st/upstream/LICENSE "${linux_stage}/usr/share/licenses/st.txt"
+        COMMAND "${CMAKE_COMMAND}" -E copy kernel/licenses/OFL-Terminus.txt "${linux_stage}/usr/share/licenses/"
+        COMMAND "${CMAKE_COMMAND}" -E touch "${linux_out}/ports.stamp"
+        WORKING_DIRECTORY "${EFI64DOS_WORKSPACE}"
+        DEPENDS ST.EXE "${linux_loader}"
+            "${EFI64DOS_WORKSPACE}/cpython/build.sh" "${EFI64DOS_WORKSPACE}/cpython/cc"
+            "${EFI64DOS_WORKSPACE}/cpython/stdlib.py"
+        VERBATIM)
+    add_custom_target(linux-ports DEPENDS "${linux_out}/ports.stamp")
+    add_boot_image(linux-bootdisk efi64dos-linux.img --extra-tree "${linux_stage}")
+endif()
